@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -23,6 +24,7 @@ import androidx.navigation.compose.*
 import androidx.room.Room
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import com.localcodebox.app.data.*
 import com.localcodebox.app.ui.*
@@ -37,7 +39,7 @@ class BoxViewModel(private val dao: HistoryDao) : ViewModel() {
     fun delete(id: Long) { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { dao.deleteById(id) } }
     fun favorite(id: Long) { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { dao.toggleFavorite(id) } }
     fun clear() { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { dao.clearAll() } }
-    fun found(text: String, format: String) { if (mutable.value?.first != text) { mutable.value = text to format; viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { val latest = kotlinx.coroutines.flow.first(dao.all()).firstOrNull(); if (latest?.rawPayload != text) dao.insert(ScanRecord(timestamp = System.currentTimeMillis(), format = format, content = text, type = com.localcodebox.app.domain.ContentParser.parse(text).type, rawPayload = text)) } } }
+    fun found(text: String, format: String) { if (mutable.value?.first != text) { mutable.value = text to format; viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { val latest = dao.all().first().firstOrNull(); if (latest?.rawPayload != text) dao.insert(ScanRecord(timestamp = System.currentTimeMillis(), format = format, content = text, type = com.localcodebox.app.domain.ContentParser.parse(text).type, rawPayload = text)) } } }
     companion object { fun factory(dao: HistoryDao) = object : ViewModelProvider.Factory { @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = BoxViewModel(dao) as T } }
 }
 @Composable private fun LocalCodeBoxApp(shared: String?) {
@@ -47,7 +49,7 @@ class BoxViewModel(private val dao: HistoryDao) : ViewModel() {
     val nav = rememberNavController()
     LaunchedEffect(Unit) {
         val prefs = Preferences(context)
-        val settings = kotlinx.coroutines.flow.first(prefs.settings)
+        val settings = prefs.settings.first()
         val allowed = Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager()
         if (settings["autostart"] == true && allowed) {
             val intent = Intent(context, com.localcodebox.app.service.LocalServerService::class.java)
@@ -58,7 +60,7 @@ class BoxViewModel(private val dao: HistoryDao) : ViewModel() {
     }
     var selected by remember { mutableIntStateOf(0) }
     val tabs = listOf("Сканер", "Генератор", "Сервер")
-    LaunchedEffect(shared) { if (!shared.isNullOrBlank()) { runCatching { val uri = Uri.parse(shared); context.contentResolver.openInputStream(uri)?.use { stream -> val bitmap = android.graphics.BitmapFactory.decodeStream(stream); val pixels = IntArray(bitmap.width * bitmap.height); bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height); val source = com.google.zxing.RGBLuminanceSource(bitmap.width, bitmap.height, pixels); val res = com.google.zxing.MultiFormatReader().decode(com.google.zxing.BinaryBitmap(com.google.zxing.HybridBinarizer(source))); vm.found(res.text, res.barcodeFormat.name) } } } }
+    LaunchedEffect(shared) { if (!shared.isNullOrBlank()) { runCatching { val uri = Uri.parse(shared); context.contentResolver.openInputStream(uri)?.use { stream -> val bitmap = android.graphics.BitmapFactory.decodeStream(stream); val pixels = IntArray(bitmap.width * bitmap.height); bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height); val source = com.google.zxing.RGBLuminanceSource(bitmap.width, bitmap.height, pixels); val res = com.google.zxing.MultiFormatReader().decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))); vm.found(res.text, res.barcodeFormat.name) } } } }
     Scaffold(bottomBar = { NavigationBar { tabs.forEachIndexed { i, title -> NavigationBarItem(selected == i, { selected = i; nav.navigate(listOf("scan", "make", "server")[i]) { launchSingleTop = true } }, icon = { Text(listOf("⌗", "▦", "◉")[i]) }, label = { Text(title) }) } } }) { padding ->
         NavHost(nav, startDestination = "scan", modifier = Modifier.padding(padding)) {
             composable("scan") { ScannerScreen(vm) }

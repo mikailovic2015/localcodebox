@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.google.zxing.*
 import com.google.zxing.common.BitMatrix
+import com.google.zxing.common.HybridBinarizer
 import com.localcodebox.app.BoxViewModel
 import com.localcodebox.app.domain.ContentParser
 import com.localcodebox.app.domain.Payloads
@@ -66,7 +67,7 @@ import kotlinx.coroutines.withContext
             ScannerCamera(Modifier.fillMaxWidth().height(300.dp), { text, format -> vm.found(text, format) }, { enhanceContrast }, { camera = it })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = camera?.cameraInfo?.hasFlashUnit() == true, onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }) { Text(if (torch) "Выключить фонарик" else "Фонарик") }
-                FilterChip(enhanceContrast, { enhanceContrast = it }, label = { Text("Контраст / инверсия") })
+                FilterChip(enhanceContrast, { enhanceContrast = !enhanceContrast }, label = { Text("Контраст / инверсия") })
             }
             Text("Зум: ${"%.1f".format(zoom)}×")
             Slider(value = zoom, onValueChange = { zoom = it; camera?.cameraControl?.setZoomRatio(it) }, valueRange = 1f..(camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 4f).coerceAtLeast(1f))
@@ -107,7 +108,7 @@ import kotlinx.coroutines.withContext
                 TextButton(onClick = { vm.clear() }) { Text("Очистить") }
             }
             records.filter { (formatFilter.isEmpty() || it.format == formatFilter) && it.content.contains(historyQuery, ignoreCase = true) }.take(20).forEach { record ->
-                Card(Modifier.fillMaxWidth(), onClick = { vm.found(record.rawPayload, record.format) }) {
+                Card(onClick = { vm.found(record.rawPayload, record.format) }, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(record.content.take(100))
