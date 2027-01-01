@@ -14,5 +14,5 @@ data class ScanRecord(@PrimaryKey(autoGenerate = true) val id: Long = 0, val tim
     @Query("SELECT * FROM scan_history WHERE (:format = '' OR format = :format) ORDER BY timestamp DESC") fun filterByFormat(format: String): Flow<List<ScanRecord>>
     @Query("SELECT * FROM scan_history ORDER BY timestamp DESC") fun all(): Flow<List<ScanRecord>>
 }
-@Database(entities = [ScanRecord::class], version = 1, exportSchema = true)
+@Database(entities = [ScanRecord::class], version = 1, exportSchema = false)
 abstract class LocalDatabase : RoomDatabase() { abstract fun historyDao(): HistoryDao }
