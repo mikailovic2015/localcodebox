@@ -2,7 +2,6 @@ package com.localcodebox.app
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,7 +11,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.runtime.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
@@ -30,7 +35,19 @@ import com.localcodebox.app.data.*
 import com.localcodebox.app.ui.*
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { MaterialTheme { LocalCodeBoxApp(intent?.getStringExtra("shared_image")) } } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            val colors = lightColorScheme(
+                primary = Color(0xFF2357A6), onPrimary = Color.White,
+                secondary = Color(0xFF087E8B), background = Color(0xFFF4F6FA),
+                surface = Color.White, surfaceVariant = Color(0xFFE9EEF6),
+                primaryContainer = Color(0xFFDCE8FF), onPrimaryContainer = Color(0xFF142D56),
+                errorContainer = Color(0xFFFFE3E0)
+            )
+            MaterialTheme(colorScheme = colors) { LocalCodeBoxApp(intent?.getStringExtra("shared_image")) }
+        }
+    }
 }
 class BoxViewModel(private val dao: HistoryDao) : ViewModel() {
     private val mutable = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null)
@@ -58,10 +75,12 @@ class BoxViewModel(private val dao: HistoryDao) : ViewModel() {
             runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent) }
         }
     }
-    var selected by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Сканер", "Генератор", "Сервер")
+    val tabs = listOf("Сканер" to "scan", "Генератор" to "make", "Сервер" to "server")
+    val icons = listOf(Icons.Outlined.CameraAlt, Icons.Outlined.QrCode2, Icons.Outlined.WifiTethering)
+    val currentRoute by nav.currentBackStackEntryAsState()
+    val activeRoute = currentRoute?.destination?.route ?: "scan"
     LaunchedEffect(shared) { if (!shared.isNullOrBlank()) { runCatching { val uri = Uri.parse(shared); context.contentResolver.openInputStream(uri)?.use { stream -> val bitmap = android.graphics.BitmapFactory.decodeStream(stream); val pixels = IntArray(bitmap.width * bitmap.height); bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height); val source = com.google.zxing.RGBLuminanceSource(bitmap.width, bitmap.height, pixels); val res = com.google.zxing.MultiFormatReader().decode(com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))); vm.found(res.text, res.barcodeFormat.name) } } } }
-    Scaffold(bottomBar = { NavigationBar { tabs.forEachIndexed { i, title -> NavigationBarItem(selected == i, { selected = i; nav.navigate(listOf("scan", "make", "server")[i]) { launchSingleTop = true } }, icon = { Text(listOf("⌗", "▦", "◉")[i]) }, label = { Text(title) }) } } }) { padding ->
+    Scaffold(bottomBar = { NavigationBar(windowInsets = WindowInsets.navigationBars) { tabs.forEachIndexed { i, (title, route) -> NavigationBarItem(selected = activeRoute == route, onClick = { nav.navigate(route) { launchSingleTop = true; restoreState = true; popUpTo(nav.graph.startDestinationId) { saveState = true } } }, icon = { Icon(icons[i], contentDescription = title, modifier = Modifier.size(30.dp)) }, label = { Text(title, style = MaterialTheme.typography.labelLarge) }, alwaysShowLabel = true) } } }) { padding ->
         NavHost(nav, startDestination = "scan", modifier = Modifier.padding(padding)) {
             composable("scan") { ScannerScreen(vm) }
             composable("make") { GeneratorScreen() }

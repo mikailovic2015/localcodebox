@@ -43,6 +43,8 @@ import kotlinx.coroutines.withContext
     var enhanceContrast by remember { mutableStateOf(false) }
     var torch by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    var cameraError by remember { mutableStateOf("") }
+    var cameraRetry by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableFloatStateOf(1f) }
     val cameraRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         granted = allowed
@@ -64,7 +66,8 @@ import kotlinx.coroutines.withContext
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Сканер", style = MaterialTheme.typography.headlineMedium)
         if (granted) {
-            ScannerCamera(Modifier.fillMaxWidth().height(300.dp), { text, format -> vm.found(text, format) }, { enhanceContrast }, { camera = it })
+            ScannerCamera(Modifier.fillMaxWidth().height(300.dp), { text, format -> vm.found(text, format) }, { enhanceContrast }, { camera = it; cameraError = "" }, { cameraError = it }, cameraRetry)
+            if (cameraError.isNotEmpty()) Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) { Column(Modifier.padding(12.dp)) { Text("Камера не запустилась: $cameraError"); TextButton(onClick = { cameraRetry++ }) { Text("Повторить") } } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = camera?.cameraInfo?.hasFlashUnit() == true, onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }) { Text(if (torch) "Выключить фонарик" else "Фонарик") }
                 FilterChip(enhanceContrast, { enhanceContrast = !enhanceContrast }, label = { Text("Контраст / инверсия") })
@@ -125,25 +128,101 @@ import kotlinx.coroutines.withContext
 
 @Composable fun GeneratorScreen() {
     val context = LocalContext.current
-    var input by remember { mutableStateOf("") }; var kind by remember { mutableStateOf("QR_CODE") }; var error by remember { mutableStateOf("M") }; var margin by remember { mutableIntStateOf(2) }; var ink by remember { mutableIntStateOf(android.graphics.Color.BLACK) }; var paper by remember { mutableIntStateOf(android.graphics.Color.WHITE) }; var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }; var message by remember { mutableStateOf("") }; var exported by remember { mutableStateOf<Uri?>(null) }
+    var mode by remember { mutableStateOf("Текст") }
+    var input by remember { mutableStateOf("") }
+    var ssid by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var contactName by remember { mutableStateOf("") }
+    var contactPhone by remember { mutableStateOf("") }
+    var contactEmail by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("QR_CODE") }
+    var error by remember { mutableStateOf("M") }
+    var margin by remember { mutableIntStateOf(2) }
+    var ink by remember { mutableIntStateOf(android.graphics.Color.BLACK) }
+    var paper by remember { mutableIntStateOf(android.graphics.Color.WHITE) }
+    var advanced by remember { mutableStateOf(false) }
+    var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var message by remember { mutableStateOf("") }
+    var exported by remember { mutableStateOf<Uri?>(null) }
     val scope = rememberCoroutineScope()
-    val writeRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> if (allowed) bitmap?.let { image -> scope.launch { val saved = withContext(Dispatchers.IO) { savePng(context, image) }; message = saved.first; exported = saved.second } } else message = "Для сохранения PNG нужно разрешение на запись." }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Генератор", style = MaterialTheme.typography.headlineMedium)
-        OutlinedTextField(input, { input = it }, label = { Text("Текст или payload") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("QR_CODE", "DATA_MATRIX", "CODE_128", "EAN_13", "EAN_8", "UPC_A", "CODE_39", "ITF").forEach { item -> FilterChip(kind == item, { kind = item }, label = { Text(item) }) } }
-        if (kind == "QR_CODE") { Row { listOf("L", "M", "Q", "H").forEach { FilterChip(error == it, { error = it }, label = { Text(it) }) } } }
-        Text("Отступ: $margin"); Slider(value = margin.toFloat(), onValueChange = { margin = it.toInt() }, valueRange = 0f..16f)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedButton(onClick = { ink = if (ink == android.graphics.Color.BLACK) android.graphics.Color.rgb(25, 70, 140) else android.graphics.Color.BLACK }) { Text("Цвет кода") }; OutlinedButton(onClick = { paper = if (paper == android.graphics.Color.WHITE) android.graphics.Color.rgb(255, 248, 230) else android.graphics.Color.WHITE }) { Text("Цвет фона") } }
-        Text("Поле payload Wi-Fi"); var ssid by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }; Button(onClick = { input = Payloads.wifi(ssid, pass, if (pass.isBlank()) "nopass" else "WPA") }) { Text("Собрать Wi-Fi payload") }
-        OutlinedTextField(ssid, { ssid = it }, label = { Text("SSID") }); OutlinedTextField(pass, { pass = it }, label = { Text("Пароль") })
-        Button(onClick = { runCatching { val format = BarcodeFormat.valueOf(kind); val matrix = CodeGenerator.encode(input, format, if (kind.startsWith("EAN") || kind == "UPC_A" || kind == "ITF" || kind == "CODE_128" || kind == "CODE_39") 900 else 640, if (kind.startsWith("EAN") || kind == "UPC_A" || kind == "ITF" || kind == "CODE_128" || kind == "CODE_39") 240 else 640, margin, error); bitmap = matrixBitmap(matrix, ink, paper) }.onFailure { message = it.localizedMessage ?: "Не удалось создать код" } }, modifier = Modifier.fillMaxWidth()) { Text("Создать код") }
-        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().heightIn(max = 320.dp)) }
-        if (bitmap != null) Button(onClick = { val image = bitmap!!; if (Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) writeRequest.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else scope.launch { val saved = withContext(Dispatchers.IO) { savePng(context, image) }; message = saved.first; exported = saved.second } }) { Text("Сохранить PNG") }
-        if (exported != null) OutlinedButton(onClick = { runCatching { val share = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, exported).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); share.clipData = android.content.ClipData.newUri(context.contentResolver, "LocalCodeBox PNG", exported); context.startActivity(Intent.createChooser(share, "Отправить PNG")) }.onFailure { message = "Не удалось открыть отправку: ${it.localizedMessage}" } }) { Text("Отправить") }
-        if (message.isNotEmpty()) Text(message)
+    val writeRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) bitmap?.let { image -> scope.launch { val saved = withContext(Dispatchers.IO) { savePng(context, image) }; message = saved.first; exported = saved.second } }
+        else message = "Для сохранения PNG нужно разрешение на запись."
+    }
+    val formats = listOf("QR_CODE" to "QR-код", "DATA_MATRIX" to "Data Matrix", "CODE_128" to "Code 128", "EAN_13" to "EAN-13", "EAN_8" to "EAN-8", "UPC_A" to "UPC-A", "CODE_39" to "Code 39", "ITF" to "ITF")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Создать код", style = MaterialTheme.typography.headlineMedium)
+        Text("Выберите содержимое, введите данные и нажмите «Создать код».", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("1. Что закодировать", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Текст", "Ссылка", "Wi-Fi", "Контакт", "Payload").forEach { choice ->
+                FilterChip(selected = mode == choice, onClick = { mode = choice; message = "" }, label = { Text(choice) })
+            }
+        }
+        when (mode) {
+            "Wi-Fi" -> {
+                OutlinedTextField(ssid, { ssid = it }, label = { Text("Имя сети (SSID)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(password, { password = it }, label = { Text("Пароль сети") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Text("Оставьте пароль пустым для открытой сети.", style = MaterialTheme.typography.bodySmall)
+            }
+            "Контакт" -> {
+                OutlinedTextField(contactName, { contactName = it }, label = { Text("Имя") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(contactPhone, { contactPhone = it }, label = { Text("Телефон") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(contactEmail, { contactEmail = it }, label = { Text("Электронная почта") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
+            else -> OutlinedTextField(input, { input = it }, label = { Text(when (mode) { "Ссылка" -> "Адрес сайта"; "Payload" -> "Произвольный payload"; else -> "Ваш текст" }) }, placeholder = { Text(when (mode) { "Ссылка" -> "https://example.com"; "Текст" -> "Например: Привет!"; else -> "Введите данные" }) }, modifier = Modifier.fillMaxWidth(), minLines = if (mode == "Payload") 3 else 1)
+        }
+        Text("2. Вид кода", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            formats.forEach { (id, label) -> FilterChip(selected = kind == id, onClick = { kind = id }, label = { Text(label) }) }
+        }
+        Text("QR-код подходит для текста и ссылок. Штрихкоды обычно используют для коротких номеров.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть настройки" else "Настройки вида и качества") }
+        if (advanced) {
+            if (kind == "QR_CODE") {
+                Text("Устойчивость QR-кода")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("L", "M", "Q", "H").forEach { level -> FilterChip(selected = error == level, onClick = { error = level }, label = { Text(level) }) } }
+            }
+            Text("Размер поля: $margin"); Slider(value = margin.toFloat(), onValueChange = { margin = it.toInt() }, valueRange = 0f..16f)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { ink = if (ink == android.graphics.Color.BLACK) android.graphics.Color.rgb(25, 70, 140) else android.graphics.Color.BLACK }) { Text("Цвет кода") }
+                OutlinedButton(onClick = { paper = if (paper == android.graphics.Color.WHITE) android.graphics.Color.rgb(255, 248, 230) else android.graphics.Color.WHITE }) { Text("Цвет фона") }
+            }
+        }
+        Button(onClick = {
+            val payload = when (mode) {
+                "Wi-Fi" -> Payloads.wifi(ssid, password, if (password.isBlank()) "nopass" else "WPA")
+                "Контакт" -> Payloads.vcard(contactName, contactPhone, contactEmail)
+                "Ссылка" -> if (input.startsWith("http://", true) || input.startsWith("https://", true)) input else "https://$input"
+                else -> input
+            }
+            runCatching {
+                require(payload.isNotBlank()) { "Сначала заполните данные" }
+                val format = BarcodeFormat.valueOf(kind)
+                val oneDimensional = kind.startsWith("EAN") || kind == "UPC_A" || kind == "ITF" || kind == "CODE_128" || kind == "CODE_39"
+                val matrix = CodeGenerator.encode(payload, format, if (oneDimensional) 900 else 640, if (oneDimensional) 240 else 640, margin, error)
+                bitmap = matrixBitmap(matrix, ink, paper)
+                exported = null
+                message = ""
+            }.onFailure { message = it.localizedMessage ?: "Не удалось создать код" }
+        }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Создать код", style = MaterialTheme.typography.titleMedium) }
+        bitmap?.let { image ->
+            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Готово", style = MaterialTheme.typography.titleMedium)
+                Image(image.asImageBitmap(), "Сгенерированный код", Modifier.fillMaxWidth().heightIn(max = 300.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = {
+                        if (Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) writeRequest.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        else scope.launch { val saved = withContext(Dispatchers.IO) { savePng(context, image) }; message = saved.first; exported = saved.second }
+                    }, modifier = Modifier.weight(1f)) { Text("Сохранить PNG") }
+                    OutlinedButton(onClick = { exported?.let { uri -> runCatching { val share = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); share.clipData = android.content.ClipData.newUri(context.contentResolver, "LocalCodeBox PNG", uri); context.startActivity(Intent.createChooser(share, "Отправить PNG")) }.onFailure { message = "Не удалось открыть отправку: ${it.localizedMessage}" } } }, enabled = exported != null, modifier = Modifier.weight(1f)) { Text("Отправить") }
+                }
+            } }
+        }
+        if (message.isNotEmpty()) Text(message, color = if (message.startsWith("Ошибка") || message.startsWith("Сначала") || message.startsWith("Для сохранения")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
     }
 }
+
 private fun matrixBitmap(matrix: BitMatrix, foreground: Int, background: Int): android.graphics.Bitmap { val b = android.graphics.Bitmap.createBitmap(matrix.width, matrix.height, android.graphics.Bitmap.Config.ARGB_8888); for (y in 0 until matrix.height) for (x in 0 until matrix.width) b.setPixel(x, y, if (matrix[x, y]) foreground else background); return b }
 private fun savePng(context: android.content.Context, bitmap: android.graphics.Bitmap): Pair<String, Uri?> = runCatching {
     val name = "LocalCodeBox-${System.currentTimeMillis()}.png"
@@ -166,43 +245,87 @@ private fun savePng(context: android.content.Context, bitmap: android.graphics.B
 
 @Composable fun ServerScreen() {
     val context = LocalContext.current
-    var running by remember { mutableStateOf(false) }; var path by remember { mutableStateOf("/sdcard") }; var port by remember { mutableStateOf("8080") }; var message by remember { mutableStateOf("") }; var autoStart by remember { mutableStateOf(false) }; var browsing by remember { mutableStateOf(false) }
+    var running by remember { mutableStateOf(false) }
+    var path by remember { mutableStateOf("/sdcard") }
+    var port by remember { mutableStateOf("8080") }
+    var message by remember { mutableStateOf("") }
+    var autoStart by remember { mutableStateOf(false) }
+    var browsing by remember { mutableStateOf(false) }
     val preferences = remember { com.localcodebox.app.data.Preferences(context) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(preferences) { preferences.settings.collect { prefs -> path = prefs["root"] as? String ?: path; port = (prefs["port"] as? Int ?: 8080).toString(); autoStart = prefs["autostart"] as? Boolean ?: false } }
-    val allFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()) message = "Доступ к файлам разрешён" else message = "Для общего доступа к файлам требуется разрешение" }
-    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Локальный сервер", style = MaterialTheme.typography.headlineMedium)
-        Text("Файлы доступны только устройствам в вашей локальной сети. Сервер не обращается к внешним службам.")
-        OutlinedTextField(path, { path = it }, label = { Text("Корневая папка") }, modifier = Modifier.fillMaxWidth())
-        OutlinedButton(onClick = { browsing = !browsing }) { Text(if (browsing) "Скрыть папки" else "Выбрать папку") }
-        if (browsing) {
-            val directory = java.io.File(path)
-            Text("Папка: ${directory.absolutePath}")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { path = directory.parentFile?.absolutePath ?: path }) { Text("Вверх") }
-                Button(onClick = { browsing = false; scope.launch { preferences.setRoot(path) } }) { Text("Выбрать эту папку") }
+    val address = remember { com.localcodebox.app.server.LocalAddress.current() }
+    val actualUrl = address?.let { "http://$it:${port.toIntOrNull() ?: 8080}/" }
+    val allFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        message = if (Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()) "Доступ к файлам разрешён" else "Разрешение не выдано"
+    }
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> if (!allowed) message = "Уведомления отключены в настройках Android" }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Обмен файлами", style = MaterialTheme.typography.headlineMedium)
+        Text("Откройте ссылку на другом устройстве в этой же сети.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (running) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (running) "●" else "○", style = MaterialTheme.typography.headlineSmall, color = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column {
+                        Text(if (running) "Сервер работает" else "Сервер остановлен", style = MaterialTheme.typography.titleLarge)
+                        Text(if (running) "Доступен только в локальной сети" else "Файлы пока не расшариваются", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (actualUrl != null) {
+                    val qr = remember(actualUrl) { runCatching { matrixBitmap(MultiFormatWriter().encode(actualUrl, BarcodeFormat.QR_CODE, 400, 400, mapOf(EncodeHintType.MARGIN to 2)), android.graphics.Color.BLACK, android.graphics.Color.WHITE) }.getOrNull() }
+                    qr?.let { Image(it.asImageBitmap(), "QR-код адреса сервера", Modifier.fillMaxWidth().height(220.dp)) }
+                    Text(actualUrl, style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = { (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("LocalCodeBox", actualUrl)) }, modifier = Modifier.fillMaxWidth()) { Text("Копировать адрес") }
+                } else Text("Не найден LAN IP. Подключите устройство к Wi-Fi или Ethernet.")
             }
-            (directory.listFiles()?.filter { it.isDirectory && it.canRead() }?.sortedBy { it.name.lowercase() } ?: emptyList()).take(80).forEach { child -> TextButton(onClick = { path = child.absolutePath }) { Text("📁 ${child.name}") } }
         }
-        OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("Базовый порт") })
-        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(autoStart, { value -> autoStart = value; scope.launch { preferences.setAutostart(value) } }); Text("Автозапуск сервера") }
-        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) Button(onClick = { runCatching { allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))) }.onFailure { allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }) { Text("Разрешить доступ к файлам") }
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) Button(onClick = { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Разрешить уведомления") }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { val intent = Intent(context, LocalServerService::class.java).putExtra(LocalServerService.ROOT, path).putExtra(LocalServerService.PORT, port.toIntOrNull() ?: 8080); scope.launch { preferences.setRoot(path); preferences.setPort(port.toIntOrNull() ?: 8080) }; runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent); running = true; message = "Запуск запрошен" }.onFailure { message = "Не удалось запустить сервер: ${it.localizedMessage}" } }) { Text("Запустить сервер") }
-            OutlinedButton(onClick = { context.stopService(Intent(context, LocalServerService::class.java)); running = false; message = "Сервер остановлен" }) { Text("Остановить") }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Что открыть", style = MaterialTheme.typography.titleLarge)
+                Text("Сервер раздаёт содержимое выбранной папки.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(path, { path = it }, label = { Text("Папка для доступа") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedButton(onClick = { browsing = !browsing }, modifier = Modifier.fillMaxWidth()) { Text(if (browsing) "Скрыть список папок" else "Выбрать папку на устройстве") }
+                if (browsing) {
+                    val directory = java.io.File(path)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(directory.name.ifBlank { directory.absolutePath }, style = MaterialTheme.typography.titleSmall)
+                        TextButton(onClick = { path = directory.parentFile?.absolutePath ?: path }) { Text("На уровень выше") }
+                    }
+                    (directory.listFiles()?.filter { it.isDirectory && it.canRead() }?.sortedBy { it.name.lowercase() } ?: emptyList()).take(40).forEach { child ->
+                        TextButton(onClick = { path = child.absolutePath }, modifier = Modifier.fillMaxWidth()) { Text("📁  ${child.name}", modifier = Modifier.fillMaxWidth()) }
+                    }
+                    TextButton(onClick = { browsing = false; scope.launch { preferences.setRoot(path) } }, modifier = Modifier.fillMaxWidth()) { Text("Использовать эту папку") }
+                }
+                OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("Порт") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = autoStart, onCheckedChange = { value -> autoStart = value; scope.launch { preferences.setAutostart(value) } })
+                    Text("Запускать сервер при открытии приложения")
+                }
+            }
         }
-        if (message.isNotEmpty()) Text(message)
-        val address = remember { com.localcodebox.app.server.LocalAddress.current() }
-        val actualUrl = address?.let { "http://$it:${port.toIntOrNull() ?: 8080}/" }
-        if (actualUrl != null) {
-            val qr = remember(actualUrl) { runCatching { matrixBitmap(MultiFormatWriter().encode(actualUrl, BarcodeFormat.QR_CODE, 420, 420, mapOf(EncodeHintType.MARGIN to 2)), android.graphics.Color.BLACK, android.graphics.Color.WHITE) }.getOrNull() }
-            qr?.let { Image(it.asImageBitmap(), "Ссылка на сервер", Modifier.fillMaxWidth().height(280.dp)) }
-            Text(actualUrl, style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = { (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("LocalCodeBox", actualUrl)) }) { Text("Копировать ссылку") }
-        } else Text("LAN IPv4 не найден. Подключите устройство к Wi-Fi или Ethernet.")
-        Text("IP определяется по активным LAN интерфейсам. Если адрес не найден, подключите устройство к Wi-Fi или Ethernet.")
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Разрешения Android", style = MaterialTheme.typography.titleMedium)
+                Text("Они нужны только для чтения локальных файлов и уведомления о работающем сервере.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) OutlinedButton(onClick = {
+                    runCatching { allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))) }
+                        .onFailure { runCatching { allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }.onFailure { message = "Не удалось открыть настройки разрешений" } }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Разрешить доступ к файлам") }
+                if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) OutlinedButton(onClick = { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxWidth()) { Text("Разрешить уведомления") }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = {
+                val safePort = port.toIntOrNull() ?: 8080
+                val intent = Intent(context, LocalServerService::class.java).putExtra(LocalServerService.ROOT, path).putExtra(LocalServerService.PORT, safePort)
+                scope.launch { preferences.setRoot(path); preferences.setPort(safePort) }
+                runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent); running = true; message = "Запуск сервера…" }
+                    .onFailure { message = "Не удалось запустить сервер: ${it.localizedMessage ?: "проверьте разрешения"}" }
+            }, enabled = !running, modifier = Modifier.weight(1f).height(54.dp)) { Text("Запустить") }
+            OutlinedButton(onClick = { context.stopService(Intent(context, LocalServerService::class.java)); running = false; message = "Сервер остановлен" }, enabled = running, modifier = Modifier.weight(1f).height(54.dp)) { Text("Остановить") }
+        }
+        if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Совет: остановите сервер, когда закончите обмен файлами.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
