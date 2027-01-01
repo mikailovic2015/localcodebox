@@ -36,9 +36,28 @@ import kotlinx.coroutines.withContext
 @Composable fun ScannerScreen(vm: BoxViewModel) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
-    var message by remember { mutableStateOf("") }; var historyQuery by remember { mutableStateOf("") }; var formatFilter by remember { mutableStateOf("") }; var enhanceContrast by remember { mutableStateOf(false) }; var torch by remember { mutableStateOf(false) }; var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }; var zoom by remember { mutableFloatStateOf(1f) }
-    val cameraRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; if (!it) message = "Разрешение на камеру не предоставлено." }
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) runCatching { context.contentResolver.openInputStream(uri)?.use { stream -> val bm = android.graphics.BitmapFactory.decodeStream(stream); require(bm != null) { "Не удалось открыть изображение" }; val px = IntArray(bm.width * bm.height); bm.getPixels(px, 0, bm.width, 0, 0, bm.width, bm.height); val result = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(bm.width, bm.height, px)))); vm.found(result.text, result.barcodeFormat.name) } }.onFailure { message = "Код не найден: ${it.localizedMessage ?: "ошибка изображения"}" } }
+    var message by remember { mutableStateOf("") }
+    var historyQuery by remember { mutableStateOf("") }
+    var formatFilter by remember { mutableStateOf("") }
+    var enhanceContrast by remember { mutableStateOf(false) }
+    var torch by remember { mutableStateOf(false) }
+    var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    val cameraRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        granted = allowed
+        if (!allowed) message = "Разрешение на камеру не предоставлено."
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val bitmap = android.graphics.BitmapFactory.decodeStream(stream) ?: error("Не удалось открыть изображение")
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val decoded = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(bitmap.width, bitmap.height, pixels))))
+                vm.found(decoded.text, decoded.barcodeFormat.name)
+            } ?: error("Не удалось прочитать изображение")
+        }.onFailure { message = "Код не найден: ${it.localizedMessage ?: "ошибка изображения"}" }
+    }
     val result by vm.result.collectAsState()
     val records by vm.records.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -51,21 +70,54 @@ import kotlinx.coroutines.withContext
             }
             Text("Зум: ${"%.1f".format(zoom)}×")
             Slider(value = zoom, onValueChange = { zoom = it; camera?.cameraControl?.setZoomRatio(it) }, valueRange = 1f..(camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 4f).coerceAtLeast(1f))
+        } else {
+            Text("Для сканирования нужен доступ к камере. Можно выбрать изображение из галереи.")
+            Button(onClick = { cameraRequest.launch(Manifest.permission.CAMERA) }) { Text("Разрешить камеру") }
         }
-        else { Text("Для сканирования нужен доступ к камере. Можно выбрать изображение из галереи."); Button(onClick = { cameraRequest.launch(Manifest.permission.CAMERA) }) { Text("Разрешить камеру") } }
         OutlinedButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("Импортировать изображение") }
         if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error)
         result?.let { (raw, format) ->
             val parsed = ContentParser.parse(raw)
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(parsed.title, style = MaterialTheme.typography.titleLarge); if (parsed.host != null) Text("Хост: ${parsed.host}"); Text(parsed.display); Text("Формат: $format"); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { val clip = android.content.ClipData.newPlainText("LocalCodeBox", raw); (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(clip) }) { Text("Копировать") }; if (parsed.type == "url") OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw))) } }) { Text("Открыть") } } }
-                OutlinedButton(onClick = { records.firstOrNull { it.rawPayload == raw }?.let { vm.favorite(it.id) } }) { Text("☆ Избранное") }
-            } }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(parsed.title, style = MaterialTheme.typography.titleLarge)
+                    parsed.host?.let { Text("Хост: $it") }
+                    Text(parsed.display)
+                    Text("Формат: $format")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("LocalCodeBox", raw))
+                        }) { Text("Копировать") }
+                        if (parsed.type == "url") OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw))) } }) { Text("Открыть") }
+                    }
+                    OutlinedButton(onClick = { records.firstOrNull { it.rawPayload == raw }?.let { vm.favorite(it.id) } }) { Text("☆ Избранное") }
+                }
+            }
         }
         if (records.isNotEmpty()) {
             OutlinedTextField(historyQuery, { historyQuery = it }, label = { Text("Поиск истории") }, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf("", "QR_CODE", "EAN_13", "CODE_128").forEach { f -> FilterChip(formatFilter == f, { formatFilter = f }, label = { Text(f.ifEmpty { "Все форматы" }) }) } }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("История", style = MaterialTheme.typography.titleLarge); TextButton(onClick = { vm.clear() }) { Text("Очистить") } }
-            records.filter { (formatFilter.isEmpty() || it.format == formatFilter) && it.content.contains(historyQuery, ignoreCase = true) }.take(20).forEach { record -> Card(Modifier.fillMaxWidth(), onClick = { vm.found(record.rawPayload, record.format) }) { Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(record.content.take(100)); Text("${record.format} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.timestamp))}", style = MaterialTheme.typography.bodySmall) }; TextButton(onClick = { vm.favorite(record.id) }) { Text(if (record.isFavorite) "★" else "☆") }; TextButton(onClick = { vm.delete(record.id) }) { Text("Удалить") } } } }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("", "QR_CODE", "EAN_13", "CODE_128").forEach { format ->
+                    FilterChip(formatFilter == format, { formatFilter = format }, label = { Text(format.ifEmpty { "Все форматы" }) })
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("История", style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = { vm.clear() }) { Text("Очистить") }
+            }
+            records.filter { (formatFilter.isEmpty() || it.format == formatFilter) && it.content.contains(historyQuery, ignoreCase = true) }.take(20).forEach { record ->
+                Card(Modifier.fillMaxWidth(), onClick = { vm.found(record.rawPayload, record.format) }) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(record.content.take(100))
+                            Text("${record.format} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.timestamp))}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { vm.favorite(record.id) }) { Text(if (record.isFavorite) "★" else "☆") }
+                        TextButton(onClick = { vm.delete(record.id) }) { Text("Удалить") }
+                    }
+                }
+            }
         }
     }
 }
