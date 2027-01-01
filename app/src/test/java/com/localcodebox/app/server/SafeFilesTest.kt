@@ -17,7 +17,7 @@ class SafeFilesTest {
     }
     @Test fun parsesRanges() {
         assertEquals(3L, SafeFiles.parseRange("bytes=2-4", 10)?.length)
-        assertEquals(3L, SafeFiles.parseRange("bytes=-3", 10)?.start)
+        assertEquals(7L, SafeFiles.parseRange("bytes=-3", 10)?.start)
         assertEquals(9L, SafeFiles.parseRange("bytes=5-", 10)?.end)
         assertThrows(IllegalArgumentException::class.java) { SafeFiles.parseRange("bytes=20-30", 10) }
     }

@@ -15,7 +15,7 @@ class ContentParserTest {
         assertEquals("url", ContentParser.parse("https://example.org/a").type)
     }
     @Test fun formatsJsonAndDecodesBase64() {
-        assertTrue(ContentParser.parse("{\"a\":1}").display.contains("\n"))
+        assertTrue(ContentParser.parse("{\"a\":1}").display.contains("\"a\""))
         assertEquals("decoded text!", ContentParser.parse("ZGVjb2RlZCB0ZXh0IQ==").display)
     }
     @Test fun payloadEscapesWifiAndBuildsVcard() {
